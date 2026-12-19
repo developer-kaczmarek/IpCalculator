@@ -10,13 +10,17 @@ import androidx.core.os.LocaleListCompat
 import io.github.kaczmarek.ipcalculator.core.model.Language
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 internal class DefaultLanguageRepository(
     private val context: Context,
 ) : LanguageRepository {
+
+    private val languageUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     override fun observeLanguage(): Flow<Language> = callbackFlow {
         val sendLanguage = {
@@ -38,6 +42,10 @@ internal class DefaultLanguageRepository(
 
         context.registerComponentCallbacks(listener)
 
+        launch {
+            languageUpdates.collect { sendLanguage() }
+        }
+
         awaitClose {
             context.unregisterComponentCallbacks(listener)
         }
@@ -55,6 +63,7 @@ internal class DefaultLanguageRepository(
     override fun updateLanguageConfiguration(language: Language) {
         val locales = LocaleListCompat.forLanguageTags(language.code)
         AppCompatDelegate.setApplicationLocales(locales)
+        languageUpdates.tryEmit(Unit)
     }
 
     private fun LocaleListCompat.toLocales(): List<Locale> {
