@@ -21,13 +21,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private const val DOT_SYMBOL = "."
-private const val ZERO_SYMBOL = "0"
+private const val DOT_SYMBOL = '.'
+private const val ZERO_SYMBOL = '0'
+private const val CIDR_DELIMITER = '/'
 private const val FIRST_OCTET_PLACEHOLDER = "192"
 private const val SECOND_OCTET_PLACEHOLDER = "168"
 private const val THIRD_AND_FOURTH_OCTETS_PLACEHOLDER = "1"
 private const val CIDR_PREFIX_PLACEHOLDER = "24"
-private const val INVALID_SYMBOL_PATTERN = "[%@*()-,]"
+private const val OCTET_COUNT = 4
+private const val MAX_OCTET_LENGTH = 3
+private const val MAX_OCTET_VALUE = 0xFF
+private const val MAX_CIDR_VALUE = 32
 
 internal class CalculatorViewModel(
     private val calculatorRepository: CalculatorRepository,
@@ -87,29 +91,25 @@ internal class CalculatorViewModel(
     }
 
     fun onOctetChange(index: Int, value: TextFieldValue) {
-        if (value.text.contains(Regex(INVALID_SYMBOL_PATTERN))) return
-
+        val oldInputValues = uiState.value.getInputValues()
         val oldText = uiState.value.octets[index].value.text
+        val newText = value.text
 
         when {
-            isEndsWithDot(value.text) -> {
-                focusOctetAtEnd(index + 1)
+            newText == oldText -> updateOctetValue(index, value)
+
+            newText.isEmpty() && index > FIRST_OCTET_INDEX -> {
+                clearOctetAndFocusPrevious(index, value)
             }
 
-            shouldGoToNextOctet(value.text) -> {
-                transferLastSymbolToNextOctet(index, value.text)
-            }
+            newText.all(Char::isDigit) -> onOctetDigitsChange(index, oldText, value)
 
-            value.text.isEmpty() && index > FIRST_OCTET_INDEX -> {
-                if (oldText.isNotEmpty()) {
-                    clearOctetAndFocusPrevious(index, value)
-                } else {
-                    onOctetBackspace(index)
-                }
-            }
+            newText == oldText + DOT_SYMBOL -> focusOctetAtEnd(index + 1)
 
-            else -> updateOctetValue(index, value)
+            else -> pasteAddressIfCan(index, getInsertedText(oldText, newText))
         }
+
+        disableSharingIfInputChanged(oldInputValues)
     }
 
     fun onOctetNextImeActionClick(index: Int) {
@@ -143,12 +143,16 @@ internal class CalculatorViewModel(
     }
 
     fun onSubnetMaskItemClick(cidrValue: Int) {
+        val oldInputValues = uiState.value.getInputValues()
+
         _uiState.update { state ->
             state.copy(
                 cidr = state.cidr?.copy(value = cidrValue.toString()),
                 isSubnetMaskListOpening = false,
             )
         }
+
+        disableSharingIfInputChanged(oldInputValues)
     }
 
     fun onSubnetMaskListDialogDismissRequest() {
@@ -191,26 +195,105 @@ internal class CalculatorViewModel(
         }
     }
 
+    private fun onOctetDigitsChange(index: Int, oldText: String, value: TextFieldValue) {
+        when {
+            isValidOctet(value.text) -> updateOctetValue(index, value)
+
+            isSymbolAppendedToEnd(oldText, value) && isNextOctetEmpty(index) -> {
+                transferLastSymbolToNextOctet(index, value.text)
+            }
+        }
+    }
+
+    private fun isValidOctet(text: String): Boolean {
+        val octetValue = text.toIntOrNull() ?: return false
+
+        return text.all(Char::isDigit) &&
+                text.length <= MAX_OCTET_LENGTH &&
+                !hasLeadingZero(text) &&
+                octetValue <= MAX_OCTET_VALUE
+    }
+
     private fun hasLeadingZero(text: String): Boolean {
-        return text.length >= 2 && text.startsWith(ZERO_SYMBOL)
+        return text.length >= 2 && text.first() == ZERO_SYMBOL
     }
 
-    private fun isMoreThenMaxOctetValue(text: String): Boolean {
-        return text.isNotEmpty() && text.toInt() > 0xFF
+    private fun isSymbolAppendedToEnd(oldText: String, value: TextFieldValue): Boolean {
+        return value.text.length == oldText.length + 1 &&
+                value.text.startsWith(oldText) &&
+                value.selection.collapsed &&
+                value.selection.end == value.text.length
     }
 
-    private fun isMoreThenMaxOctetLength(text: String): Boolean {
-        return text.length > 3
+    private fun isNextOctetEmpty(index: Int): Boolean {
+        val nextOctet = uiState.value.octets.getOrNull(index + 1) ?: return false
+
+        return nextOctet.value.text.isEmpty()
     }
 
-    private fun isEndsWithDot(text: String): Boolean {
-        return text.endsWith(DOT_SYMBOL)
+    private fun getInsertedText(oldText: String, newText: String): String {
+        val prefixLength = oldText.commonPrefixWith(newText).length
+        val suffixLength = oldText.substring(prefixLength)
+            .commonSuffixWith(newText.substring(prefixLength))
+            .length
+
+        return newText.substring(prefixLength, newText.length - suffixLength)
     }
 
-    private fun shouldGoToNextOctet(text: String): Boolean {
-        return hasLeadingZero(text) ||
-                isMoreThenMaxOctetValue(text) ||
-                isMoreThenMaxOctetLength(text)
+    private fun pasteAddressIfCan(index: Int, text: String) {
+        val trimmedText = text.trim()
+        val pastedOctets = trimmedText.substringBefore(CIDR_DELIMITER).split(DOT_SYMBOL)
+        val pastedCIDR = trimmedText.substringAfter(CIDR_DELIMITER, missingDelimiterValue = "")
+        val startIndex = if (pastedOctets.size == OCTET_COUNT) FIRST_OCTET_INDEX else index
+        val lastIndex = startIndex + pastedOctets.lastIndex
+
+        val isValidAddress = pastedOctets.size > 1 &&
+                lastIndex <= FOURTH_OCTET_INDEX &&
+                pastedOctets.all(::isValidOctet)
+        val isValidCIDR = pastedCIDR.isEmpty() || isValidCIDR(pastedCIDR)
+
+        if (!isValidAddress || !isValidCIDR) return
+
+        _uiState.update { state ->
+            val newOctets = state.octets.toMutableList()
+
+            pastedOctets.forEachIndexed { offset, octetText ->
+                newOctets[startIndex + offset] = newOctets[startIndex + offset].copy(
+                    value = TextFieldValue(
+                        text = octetText,
+                        selection = TextRange(octetText.length),
+                    ),
+                )
+            }
+
+            state.copy(
+                octets = newOctets,
+                cidr = if (pastedCIDR.isEmpty()) {
+                    state.cidr
+                } else {
+                    state.cidr?.copy(value = pastedCIDR.toInt().toString())
+                },
+                focusedOctetIndex = lastIndex,
+            )
+        }
+    }
+
+    private fun isValidCIDR(text: String): Boolean {
+        val cidrValue = text.toIntOrNull() ?: return false
+
+        return text.all(Char::isDigit) && cidrValue <= MAX_CIDR_VALUE
+    }
+
+    private fun CalculatorUiState.getInputValues(): List<String> {
+        return octets.map { it.value.text } + cidr?.value.orEmpty()
+    }
+
+    private fun disableSharingIfInputChanged(oldInputValues: List<String>) {
+        if (uiState.value.getInputValues() == oldInputValues) return
+
+        _uiState.update { state ->
+            state.copy(isSharingAvailable = false)
+        }
     }
 
     private fun transferLastSymbolToNextOctet(index: Int, text: String) {
