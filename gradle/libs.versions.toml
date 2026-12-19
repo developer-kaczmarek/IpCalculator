@@ -5,8 +5,8 @@ compileSdk = "37"
 targetSdk = "37"
 
 # App Versioning
-versionCode = "6"
-versionName = "2.0"
+versionCode = "7"
+versionName = "2.1"
 
 # Build Tools & Core Plugins
 # AGP 9.1.1 требует Gradle 9.3.1+
