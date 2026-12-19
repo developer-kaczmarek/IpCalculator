@@ -32,7 +32,10 @@ internal class SettingsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = SettingsUiState(),
+        initialValue = SettingsUiState(
+            selectedLanguage = languageRepository.getSelectedLanguage(),
+            selectedThemeType = themeRepository.observeThemeType().value,
+        ),
     )
 
     private val _effect = MutableSharedFlow<SettingsEffect>()
