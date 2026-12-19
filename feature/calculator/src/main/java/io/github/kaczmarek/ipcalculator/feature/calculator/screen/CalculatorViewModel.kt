@@ -92,7 +92,8 @@ internal class CalculatorViewModel(
 
     fun onOctetChange(index: Int, value: TextFieldValue) {
         val oldInputValues = uiState.value.getInputValues()
-        val oldText = uiState.value.octets[index].value.text
+        val oldValue = uiState.value.octets[index].value
+        val oldText = oldValue.text
         val newText = value.text
 
         when {
@@ -102,11 +103,13 @@ internal class CalculatorViewModel(
                 clearOctetAndFocusPrevious(index, value)
             }
 
+            newText.isEmpty() -> updateOctetValue(index, value)
+
             newText.all(Char::isDigit) -> onOctetDigitsChange(index, oldText, value)
 
             newText == oldText + DOT_SYMBOL -> focusOctetAtEnd(index + 1)
 
-            else -> pasteAddressIfCan(index, getInsertedText(oldText, newText))
+            else -> pasteAddressIfCan(index, getInsertedText(oldValue, newText))
         }
 
         disableSharingIfInputChanged(oldInputValues)
@@ -206,7 +209,28 @@ internal class CalculatorViewModel(
             isSymbolAppendedToEnd(oldText, value) && isNextOctetEmpty(index) -> {
                 transferLastSymbolToNextOctet(index, value.text)
             }
+
+            value.text.length < oldText.length -> {
+                val valueWithoutLeadingZeros = removeLeadingZeros(value)
+
+                if (isValidOctet(valueWithoutLeadingZeros.text)) {
+                    updateOctetValue(index, valueWithoutLeadingZeros)
+                }
+            }
         }
+    }
+
+    private fun removeLeadingZeros(value: TextFieldValue): TextFieldValue {
+        val text = value.text.trimStart(ZERO_SYMBOL).ifEmpty { ZERO_SYMBOL.toString() }
+        val removedLength = value.text.length - text.length
+
+        return value.copy(
+            text = text,
+            selection = TextRange(
+                start = (value.selection.start - removedLength).coerceAtLeast(0),
+                end = (value.selection.end - removedLength).coerceAtLeast(0),
+            ),
+        )
     }
 
     private fun isValidOctet(text: String): Boolean {
@@ -235,7 +259,19 @@ internal class CalculatorViewModel(
         return nextOctet.value.text.isEmpty()
     }
 
-    private fun getInsertedText(oldText: String, newText: String): String {
+    private fun getInsertedText(oldValue: TextFieldValue, newText: String): String {
+        val oldText = oldValue.text
+        val textBeforeSelection = oldText.take(oldValue.selection.min)
+        val textAfterSelection = oldText.drop(oldValue.selection.max)
+        val insertedTextEnd = newText.length - textAfterSelection.length
+        val isSelectionReplaced = insertedTextEnd >= textBeforeSelection.length &&
+                newText.startsWith(textBeforeSelection) &&
+                newText.endsWith(textAfterSelection)
+
+        if (isSelectionReplaced) {
+            return newText.substring(textBeforeSelection.length, insertedTextEnd)
+        }
+
         val prefixLength = oldText.commonPrefixWith(newText).length
         val suffixLength = oldText.substring(prefixLength)
             .commonSuffixWith(newText.substring(prefixLength))
