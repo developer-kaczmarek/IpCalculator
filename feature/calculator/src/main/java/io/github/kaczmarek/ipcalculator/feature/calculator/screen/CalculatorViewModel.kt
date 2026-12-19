@@ -125,6 +125,10 @@ internal class CalculatorViewModel(
         updateFocusedOctetIndexIfCan(index = index)
     }
 
+    fun onScreenStop() {
+        updateFocusedOctetIndexIfCan(index = null)
+    }
+
     fun onOctetBackspace(index: Int) {
         if (index <= FIRST_OCTET_INDEX) {
             if (uiState.value.octets[index].value.text.isEmpty()) {
