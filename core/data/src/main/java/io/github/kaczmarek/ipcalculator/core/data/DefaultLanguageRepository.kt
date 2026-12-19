@@ -3,6 +3,7 @@ package io.github.kaczmarek.ipcalculator.core.data
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
@@ -11,6 +12,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.Locale
 
 internal class DefaultLanguageRepository(
     private val context: Context,
@@ -42,12 +44,12 @@ internal class DefaultLanguageRepository(
     }.distinctUntilChanged()
 
     override fun getSelectedLanguage(): Language {
-        val appLocales = AppCompatDelegate.getApplicationLocales()
-        if (appLocales.isEmpty) return getSystemLocaleOrDefault()
+        val appLocales = AppCompatDelegate.getApplicationLocales().toLocales()
+        val systemLocales = ConfigurationCompat.getLocales(Resources.getSystem().configuration).toLocales()
 
-        val code = appLocales[0]?.language
-
-        return Language.entries.find { it.code == code } ?: Language.English
+        return (appLocales + systemLocales).firstNotNullOfOrNull { locale ->
+            Language.entries.find { it.code == locale.language }
+        } ?: Language.English
     }
 
     override fun updateLanguageConfiguration(language: Language) {
@@ -55,9 +57,7 @@ internal class DefaultLanguageRepository(
         AppCompatDelegate.setApplicationLocales(locales)
     }
 
-    private fun getSystemLocaleOrDefault(): Language {
-        val currentLocale = ConfigurationCompat.getLocales(context.resources.configuration)[0]
-
-        return Language.entries.find { it.code == currentLocale?.language } ?: Language.English
+    private fun LocaleListCompat.toLocales(): List<Locale> {
+        return (0 until size()).mapNotNull(::get)
     }
 }
