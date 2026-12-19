@@ -22,7 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -33,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -128,6 +131,7 @@ private fun OctetDelimiterText(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun OctetTextField(
     octet: OctetUiModel,
@@ -140,61 +144,68 @@ private fun OctetTextField(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    BasicTextField(
-        interactionSource = interactionSource,
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-        value = octet.value,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            fontFamily = robotoMonoFamily,
-        ),
-        onValueChange = { newValue ->
-            onOctetChange(newValue)
-        },
-        keyboardOptions = KeyboardOptions.Default.copy(
-            keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Next,
-        ),
-        modifier = modifier
-            .onFocusChanged { focusState ->
-                if (focusState.isFocused) {
-                    onFocusChange()
+    val currentOnBackspace by rememberUpdatedState(onBackspace)
+    val backspaceInterceptor = remember {
+        BackspaceAtStartInterceptor(onBackspace = { currentOnBackspace() })
+    }
+
+    InterceptPlatformTextInput(interceptor = backspaceInterceptor) {
+        BasicTextField(
+            interactionSource = interactionSource,
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+            value = octet.value,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                fontFamily = robotoMonoFamily,
+            ),
+            onValueChange = { newValue ->
+                onOctetChange(newValue)
+            },
+            keyboardOptions = KeyboardOptions.Default.copy(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
+            modifier = modifier
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onFocusChange()
+                    }
                 }
-            }
-            .onKeyEvent {
-                if (it.type == KeyEventType.KeyUp &&
-                    it.key == Key.Backspace &&
-                    octet.value.selection.collapsed &&
-                    octet.value.selection.start == 0
+                .onKeyEvent {
+                    if (it.type == KeyEventType.KeyUp &&
+                        it.key == Key.Backspace &&
+                        octet.value.selection.collapsed &&
+                        octet.value.selection.start == 0
+                    ) {
+                        onBackspace()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            singleLine = true,
+            keyboardActions = KeyboardActions(
+                onNext = { onNextImeActionClick() },
+            ),
+            decorationBox = @Composable { innerTextField ->
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    onBackspace()
-                    true
-                } else {
-                    false
+                    if (octet.value.text.isEmpty() && !isFocused) {
+                        PlaceholderText(
+                            text = octet.placeholder,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    innerTextField()
                 }
             },
-        singleLine = true,
-        keyboardActions = KeyboardActions(
-            onNext = { onNextImeActionClick() },
-        ),
-        decorationBox = @Composable { innerTextField ->
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (octet.value.text.isEmpty() && !isFocused) {
-                    PlaceholderText(
-                        text = octet.placeholder,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                innerTextField()
-            }
-        },
-    )
+        )
+    }
 }
 
 @Preview
